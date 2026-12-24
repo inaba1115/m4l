@@ -1,0 +1,19 @@
+.DS_Store
+*.maxsnap
+*.adv
+*.asd
+
+# Keep Max sidecars, backups and nested projects out of the distribution.
+/dist/*
+!/dist/README.md
+!/dist/Polaris Exciter.amxd
+!/dist/Polaris Modal.amxd
+!/dist/FFT Mirage.amxd
+!/dist/FFT Mirage Delay.amxd
+!/dist/MIDI Chance.amxd
+!/dist/MIDI Router.amxd
+!/dist/Exp Dist Trigger.amxd
+!/dist/N Circles.amxd
+!/dist/Fingerboard.amxd
+!/dist/Note Memory.amxd
+!/dist/Scatter Brain.amxd

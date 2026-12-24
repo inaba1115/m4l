@@ -1,0 +1,69 @@
+// Delay-time control for one fixed FFT engine. All delays below are samples
+// until the final conversion to the milliseconds expected by tapout~.
+// The FFT engine contributes fftsize samples; subtract these from the echo
+// time instead of delaying the dry signal or reporting host compensation.
+// These controls are explicit signal inputs, so the surrounding gen~ object
+// has real native ports and does not depend on a zero-input message interface.
+// in1: requested milliseconds; in2: reverse; in3: vector size; in4: FFT size.
+History initialized(0);
+History delay_state(0);
+History reverse_state(0);
+History phase_state(0);
+
+rate = max(1, samplerate);
+length_samples = clamp(in4, 1024, 8192);
+vector_samples = clamp(in3, 1, 8192);
+reverse_target = clamp(in2, 0, 1);
+smoothing = 1 - exp(-1 / (0.020 * rate));
+
+// Keep the causal margin throughout the reverse-to-forward crossfade.
+// At least a 5 ms grain (10 ms lookback span) avoids an impractical reverse
+// readhead at the shortest permitted echo time.
+needs_reverse = (reverse_target > 0) || (reverse_state > 0.00000001);
+minimum_delay = vector_samples + needs_reverse * 0.010 * rate;
+target_delay = max(clamp(in1, 1, 8000) * rate / 1000 - length_samples, minimum_delay);
+// A new reverse minimum must not jump the still-audible forward head.
+// Slew that head toward the target, and apply the stricter minimum only to
+// reverse heads while they fade into the mix.
+current_delay = max(vector_samples, delay_state + smoothing * (target_delay - delay_state));
+reverse_mix = reverse_state + smoothing * (reverse_target - reverse_state);
+if (initialized == 0) {
+    current_delay = target_delay;
+    reverse_mix = reverse_target;
+}
+if (abs(reverse_target - reverse_mix) < 0.00000001) {
+    reverse_mix = reverse_target;
+}
+
+// Two half-cycle-offset reverse readheads. At a constant delay/grain size,
+// n - delay(n) moves backwards by exactly one sample per output sample.
+// Each resetting head has zero Hann weight; the two windows sum to one.
+// Let the reversed phrase grow with the delay setting instead of limiting
+// long echoes to fixed micro-grains. The longest supported 8 s setting needs
+// less than 12 s of tap history, including each head's positive excursion.
+reverse_center = max(minimum_delay, current_delay);
+grain_samples = min(4.0 * rate, max(0, (reverse_center - vector_samples) * 0.5));
+phase_a = phase_state - floor(phase_state);
+phase_b = phase_a + 0.5 - floor(phase_a + 0.5);
+window_a = 0.5 - 0.5 * cos(6.283185307179586 * phase_a);
+reverse_delay_a = max(vector_samples, reverse_center - grain_samples + 2 * grain_samples * phase_a);
+reverse_delay_b = max(vector_samples, reverse_center - grain_samples + 2 * grain_samples * phase_b);
+next_phase = phase_a;
+if (grain_samples > 0) {
+    next_phase = phase_a + 1 / max(1, grain_samples);
+}
+
+out1 = current_delay * 1000 / rate;
+out2 = reverse_delay_a * 1000 / rate;
+out3 = reverse_delay_b * 1000 / rate;
+out4 = 1 - reverse_mix;
+out5 = reverse_mix * window_a;
+out6 = reverse_mix * (1 - window_a);
+// This is the effective central echo time. A reverse grain's transients
+// can occur to either side of its center; it is not an onset guarantee.
+out7 = (current_delay + reverse_mix * (reverse_center - current_delay) + length_samples) * 1000 / rate;
+
+delay_state = current_delay;
+reverse_state = reverse_mix;
+phase_state = next_phase - floor(next_phase);
+initialized = 1;

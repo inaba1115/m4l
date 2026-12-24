@@ -1,0 +1,183 @@
+// FFT Mirage: one channel inside full-spectrum pfft~, overlap 4.
+// in1/in2: FFT real/imaginary; in3: bin index 0 .. fftsize-1.
+// The complete previous analysis frame is remapped, adding ONE hop.
+// Combined with pfft~'s L-H delay, the engine's total latency is L.
+Param fftsize(2048, min=1024, max=8192);
+Param divisions(4, min=1, max=64);
+// Developer diagnostic only; deliberately absent from the device UI.
+Param identity(0, min=0, max=1);
+
+Data spectrum(4097, 4);
+Data input_frequency(4097, 2);
+Data previous_input_phase(4097);
+Data base_energy(4097);
+Data base_frequency(4097);
+Data base_seed_real(4097);
+Data base_seed_imag(4097);
+Data base_phase(4097);
+Data base_stamp(4097);
+Data output_real(4097);
+Data output_imag(4097);
+
+History frame_number(0);
+History write_bank(0);
+History held_divisions(4);
+History held_size(2048);
+History held_identity(0);
+
+two_pi_value = 6.283185307179586;
+half_pi_value = 1.570796326794897;
+pival = 3.141592653589793;
+bin = floor(in3 + 0.5);
+current_frame = frame_number;
+current_bank = write_bank;
+current_n = held_divisions;
+current_size = held_size;
+current_identity = held_identity;
+
+if (bin == 0) {
+    current_frame = frame_number + 1;
+    current_bank = 1 - write_bank;
+    // The host supplies powers of two. Quantizing also protects direct edits.
+    current_n = pow(2, floor(log2(clamp(divisions, 1, 64)) + 0.5));
+    current_size = pow(2, floor(log2(clamp(fftsize, 1024, 8192)) + 0.5));
+    current_identity = identity >= 0.5;
+    half_size = current_size * 0.5;
+    band_bins = half_size / current_n;
+    read_bank = 1 - current_bank;
+
+    // Gen reset resets History, but this kernel deliberately makes no
+    // assumption that Data storage has also been cleared. Frame 1 only
+    // collects fresh input; no old bank may enter synthesis after a reset.
+    if ((current_frame > 1) && (current_n >= 2) && (current_identity == 0)) {
+        // Reset only the compressed band; no stale energy survives silence,
+        // an N change, or reuse of a bank by the next frame.
+        for (q = 0; q <= band_bins; q += 1) {
+            poke(base_energy, 0, q);
+            poke(base_frequency, 0, q);
+            poke(base_seed_real, 0, q);
+            poke(base_seed_imag, 0, q);
+        }
+
+        for (source_bin = 0; source_bin <= half_size; source_bin += 1) {
+            source_real = peek(spectrum, source_bin, read_bank * 2);
+            source_imag = peek(spectrum, source_bin, read_bank * 2 + 1);
+            source_power = source_real * source_real + source_imag * source_imag;
+            // DC/Nyquist lack a separate conjugate partner. Halve their
+            // complex amplitude before the mirrored-image sum below.
+            source_power = ((source_bin == 0) || (source_bin == half_size)) ? source_power * 0.25 : source_power;
+            source_frequency = peek(input_frequency, source_bin, read_bank);
+            compressed_frequency = clamp(source_frequency / current_n, 0, band_bins);
+            lower_bin = floor(compressed_frequency);
+            upper_bin = min(lower_bin + 1, band_bins);
+            fraction = compressed_frequency - lower_bin;
+            // Hann spectra alternate sign between adjacent bins. Refer the
+            // onset phase to the WINDOW CENTRE before pooling nearby bins.
+            source_phase = atan2(source_imag, source_real) + pival * source_bin;
+            seed_real = cos(source_phase);
+            seed_imag = sin(source_phase);
+
+            for (side = 0; side < 2; side += 1) {
+                target_bin = side == 0 ? lower_bin : upper_bin;
+                weight = side == 0 ? 1 - fraction : fraction;
+                contribution = source_power * weight;
+                poke(base_energy, peek(base_energy, target_bin) + contribution, target_bin);
+                poke(base_frequency, peek(base_frequency, target_bin) + contribution * compressed_frequency, target_bin);
+                poke(base_seed_real, peek(base_seed_real, target_bin) + contribution * seed_real, target_bin);
+                poke(base_seed_imag, peek(base_seed_imag, target_bin) + contribution * seed_imag, target_bin);
+            }
+        }
+
+        for (q = 0; q <= band_bins; q += 1) {
+            energy = peek(base_energy, q);
+            if (energy > 0.000000000000000001) {
+                frequency = peek(base_frequency, q) / energy;
+                continuous = (current_frame > 2)
+                    && (peek(base_stamp, q) == current_frame - 1)
+                    && (current_n == held_divisions)
+                    && (current_size == held_size)
+                    && (held_identity == 0);
+                seed = atan2(peek(base_seed_imag, q), peek(base_seed_real, q));
+                phase = continuous ? peek(base_phase, q) + half_pi_value * frequency : seed;
+                phase = phase - two_pi_value * floor((phase + pival) / two_pi_value);
+                poke(base_phase, phase, q);
+                poke(base_stamp, current_frame, q);
+            } else {
+                // Inactive bins must invalidate stale stamps too: a later
+                // activation must not match a frame number from before reset.
+                poke(base_stamp, 0, q);
+            }
+        }
+    }
+}
+
+half_size = current_size * 0.5;
+read_bank = 1 - current_bank;
+result_real = 0;
+result_imag = 0;
+
+if ((bin >= 0) && (bin <= half_size)) {
+    // Collect the current frame in a different bank from the completed one.
+    // A single bank would corrupt reverse reads halfway through the frame.
+    input_phase = atan2(in2, in1);
+    previous_phase = peek(previous_input_phase, bin);
+    expected_advance = half_pi_value * bin;
+    deviation = input_phase - previous_phase - expected_advance;
+    deviation = deviation - two_pi_value * floor((deviation + pival) / two_pi_value);
+    measured_frequency = current_frame > 1 ? clamp(bin + deviation / half_pi_value, 0, half_size) : bin;
+    measured_frequency = bin == 0 ? 0 : (bin == half_size ? half_size : measured_frequency);
+    poke(previous_input_phase, input_phase, bin);
+    poke(input_frequency, measured_frequency, bin, current_bank);
+    poke(spectrum, in1, bin, current_bank * 2);
+    poke(spectrum, in2, bin, current_bank * 2 + 1);
+
+    if (current_frame == 1) {
+        result_real = 0;
+        result_imag = 0;
+    } else if (current_identity > 0) {
+        result_real = peek(spectrum, bin, read_bank * 2);
+        result_imag = peek(spectrum, bin, read_bank * 2 + 1);
+    } else if (current_n == 1) {
+        // Exact whole-spectrum inversion: Y[k] = conjugate(X[L/2-k]).
+        // Equivalent to x[n] * (-1)^n, including frame-to-frame phase.
+        source_bin = half_size - bin;
+        result_real = peek(spectrum, source_bin, read_bank * 2);
+        result_imag = -peek(spectrum, source_bin, read_bank * 2 + 1);
+    } else {
+        band_bins = half_size / current_n;
+        segment = min(floor(bin / band_bins), current_n - 1);
+        local_bin = bin - segment * band_bins;
+        reversed = segment - 2 * floor(segment * 0.5);
+        base_bin = reversed > 0 ? band_bins - local_bin : local_bin;
+        // Band carriers need no extra per-frame phase: for the supported
+        // L >= 1024 and N <= 64, band_bins >= 8 is a multiple of 4.
+        // Carrier hop phase (2*pi/4)*band_bins is therefore a whole cycle.
+        direction = reversed > 0 ? -1 : 1;
+        magnitude = sqrt(max(peek(base_energy, base_bin), 0) / current_n);
+        phase = direction * peek(base_phase, base_bin) - pival * bin;
+        result_real = magnitude * cos(phase);
+        result_imag = magnitude * sin(phase);
+        // At a fold the forward and reverse images share a bin. Sum their
+        // conjugate contributions rather than discarding one image.
+        boundary = bin - band_bins * floor(bin / band_bins);
+        if (boundary == 0) {
+            result_real = 2 * result_real;
+            result_imag = 0;
+        }
+    }
+    // Real signals require real DC/Nyquist and conjugate negative bins.
+    result_imag = ((bin == 0) || (bin == half_size)) ? 0 : result_imag;
+    poke(output_real, result_real, bin);
+    poke(output_imag, result_imag, bin);
+} else if ((bin > half_size) && (bin < current_size)) {
+    result_real = peek(output_real, current_size - bin);
+    result_imag = -peek(output_imag, current_size - bin);
+}
+
+out1 = result_real;
+out2 = result_imag;
+frame_number = current_frame;
+write_bank = current_bank;
+held_divisions = current_n;
+held_size = current_size;
+held_identity = current_identity;

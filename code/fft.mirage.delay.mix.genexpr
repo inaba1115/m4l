@@ -1,0 +1,63 @@
+// Inputs 1..8: first-echo stereo output from FFT sizes 1024, 2048, 4096, 8192.
+// Inputs 9..10: original stereo signal, with no audio delay in this path.
+// Inputs 11..12: already-processed audio from the separate forward repeat line.
+// Outputs 1..2: dry/wet mix; 3..4: all wet audio; 5..6: attenuated repeats.
+Param engine(1, min=0, max=3);
+Param wet(0.5, min=0, max=1);
+Param feedback(0.5, min=0, max=0.95);
+History initialized(0);
+History w0(0);
+History w1(1);
+History w2(0);
+History w3(0);
+History wet_state(0.5);
+History feedback_state(0.5);
+
+rate = max(1, samplerate);
+smoothing = 1 - exp(-1 / (0.020 * rate));
+selected = clamp(floor(engine + 0.5), 0, 3);
+wet_target = clamp(wet, 0, 1);
+feedback_target = clamp(feedback, 0, 0.95);
+a0 = w0 + smoothing * ((selected == 0) - w0);
+a1 = w1 + smoothing * ((selected == 1) - w1);
+a2 = w2 + smoothing * ((selected == 2) - w2);
+a3 = w3 + smoothing * ((selected == 3) - w3);
+mix_amount = wet_state + smoothing * (wet_target - wet_state);
+feedback_amount = feedback_state + smoothing * (feedback_target - feedback_state);
+if (initialized == 0) {
+    a0 = selected == 0;
+    a1 = selected == 1;
+    a2 = selected == 2;
+    a3 = selected == 3;
+    mix_amount = wet_target;
+    feedback_amount = feedback_target;
+}
+// Exact settled endpoints keep dry-only output identical to the input and
+// stop reinjecting audio when feedback reaches zero.
+if (abs(wet_target - mix_amount) < 0.00000001) {
+    mix_amount = wet_target;
+}
+if (abs(feedback_target - feedback_amount) < 0.00000001) {
+    feedback_amount = feedback_target;
+}
+left = a0 * in1 + a1 * in3 + a2 * in5 + a3 * in7 + in11;
+right = a0 * in2 + a1 * in4 + a2 * in6 + a3 * in8 + in12;
+out1 = (1 - mix_amount) * in9 + mix_amount * left;
+out2 = (1 - mix_amount) * in10 + mix_amount * right;
+out3 = left;
+out4 = right;
+
+// Only ordinary delay and attenuation recur. Neither these outputs nor the
+// repeat buffers return to the input-only reverse/FFT path. No per-repeat
+// filtering or saturation changes the first echo's spectrum or orientation.
+// The loop gain stays below unity; this is not an absolute output limiter.
+out5 = left * feedback_amount;
+out6 = right * feedback_amount;
+
+w0 = a0;
+w1 = a1;
+w2 = a2;
+w3 = a3;
+wet_state = mix_amount;
+feedback_state = feedback_amount;
+initialized = 1;

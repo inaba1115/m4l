@@ -1,0 +1,526 @@
+{
+  "patcher": {
+    "fileversion": 1,
+    "appversion": {
+      "major": 9,
+      "minor": 0,
+      "revision": 0,
+      "architecture": "x64",
+      "modernui": 1
+    },
+    "classnamespace": "dsp.gen",
+    "rect": [
+      30,
+      60,
+      1400,
+      1000
+    ],
+    "default_fontname": "Arial",
+    "default_fontsize": 12,
+    "boxes": [
+      {
+        "box": {
+          "id": "code",
+          "maxclass": "codebox",
+          "code": "// Inputs 1..8: first-echo stereo output from FFT sizes 1024, 2048, 4096, 8192.\n// Inputs 9..10: original stereo signal, with no audio delay in this path.\n// Inputs 11..12: already-processed audio from the separate forward repeat line.\n// Outputs 1..2: dry/wet mix; 3..4: all wet audio; 5..6: attenuated repeats.\nParam engine(1, min=0, max=3);\nParam wet(0.5, min=0, max=1);\nParam feedback(0.5, min=0, max=0.95);\nHistory initialized(0);\nHistory w0(0);\nHistory w1(1);\nHistory w2(0);\nHistory w3(0);\nHistory wet_state(0.5);\nHistory feedback_state(0.5);\n\nrate = max(1, samplerate);\nsmoothing = 1 - exp(-1 / (0.020 * rate));\nselected = clamp(floor(engine + 0.5), 0, 3);\nwet_target = clamp(wet, 0, 1);\nfeedback_target = clamp(feedback, 0, 0.95);\na0 = w0 + smoothing * ((selected == 0) - w0);\na1 = w1 + smoothing * ((selected == 1) - w1);\na2 = w2 + smoothing * ((selected == 2) - w2);\na3 = w3 + smoothing * ((selected == 3) - w3);\nmix_amount = wet_state + smoothing * (wet_target - wet_state);\nfeedback_amount = feedback_state + smoothing * (feedback_target - feedback_state);\nif (initialized == 0) {\n    a0 = selected == 0;\n    a1 = selected == 1;\n    a2 = selected == 2;\n    a3 = selected == 3;\n    mix_amount = wet_target;\n    feedback_amount = feedback_target;\n}\n// Exact settled endpoints keep dry-only output identical to the input and\n// stop reinjecting audio when feedback reaches zero.\nif (abs(wet_target - mix_amount) < 0.00000001) {\n    mix_amount = wet_target;\n}\nif (abs(feedback_target - feedback_amount) < 0.00000001) {\n    feedback_amount = feedback_target;\n}\nleft = a0 * in1 + a1 * in3 + a2 * in5 + a3 * in7 + in11;\nright = a0 * in2 + a1 * in4 + a2 * in6 + a3 * in8 + in12;\nout1 = (1 - mix_amount) * in9 + mix_amount * left;\nout2 = (1 - mix_amount) * in10 + mix_amount * right;\nout3 = left;\nout4 = right;\n\n// Only ordinary delay and attenuation recur. Neither these outputs nor the\n// repeat buffers return to the input-only reverse/FFT path. No per-repeat\n// filtering or saturation changes the first echo's spectrum or orientation.\n// The loop gain stays below unity; this is not an absolute output limiter.\nout5 = left * feedback_amount;\nout6 = right * feedback_amount;\n\nw0 = a0;\nw1 = a1;\nw2 = a2;\nw3 = a3;\nwet_state = mix_amount;\nfeedback_state = feedback_amount;\ninitialized = 1;\n",
+          "numinlets": 12,
+          "numoutlets": 6,
+          "patching_rect": [
+            20,
+            80,
+            1100,
+            550
+          ]
+        }
+      },
+      {
+        "box": {
+          "id": "in-1",
+          "maxclass": "newobj",
+          "text": "in 1",
+          "patching_rect": [
+            90,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-2",
+          "maxclass": "newobj",
+          "text": "in 2",
+          "patching_rect": [
+            180,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-3",
+          "maxclass": "newobj",
+          "text": "in 3",
+          "patching_rect": [
+            270,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-4",
+          "maxclass": "newobj",
+          "text": "in 4",
+          "patching_rect": [
+            360,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-5",
+          "maxclass": "newobj",
+          "text": "in 5",
+          "patching_rect": [
+            450,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-6",
+          "maxclass": "newobj",
+          "text": "in 6",
+          "patching_rect": [
+            540,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-7",
+          "maxclass": "newobj",
+          "text": "in 7",
+          "patching_rect": [
+            630,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-8",
+          "maxclass": "newobj",
+          "text": "in 8",
+          "patching_rect": [
+            720,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-9",
+          "maxclass": "newobj",
+          "text": "in 9",
+          "patching_rect": [
+            810,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-10",
+          "maxclass": "newobj",
+          "text": "in 10",
+          "patching_rect": [
+            900,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-11",
+          "maxclass": "newobj",
+          "text": "in 11",
+          "patching_rect": [
+            990,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "in-12",
+          "maxclass": "newobj",
+          "text": "in 12",
+          "patching_rect": [
+            1080,
+            20,
+            80,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1
+        }
+      },
+      {
+        "box": {
+          "id": "out-1",
+          "maxclass": "newobj",
+          "text": "out 1",
+          "patching_rect": [
+            120,
+            660,
+            80,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      },
+      {
+        "box": {
+          "id": "out-2",
+          "maxclass": "newobj",
+          "text": "out 2",
+          "patching_rect": [
+            240,
+            660,
+            80,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      },
+      {
+        "box": {
+          "id": "out-3",
+          "maxclass": "newobj",
+          "text": "out 3",
+          "patching_rect": [
+            360,
+            660,
+            80,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      },
+      {
+        "box": {
+          "id": "out-4",
+          "maxclass": "newobj",
+          "text": "out 4",
+          "patching_rect": [
+            480,
+            660,
+            80,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      },
+      {
+        "box": {
+          "id": "out-5",
+          "maxclass": "newobj",
+          "text": "out 5",
+          "patching_rect": [
+            600,
+            660,
+            80,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      },
+      {
+        "box": {
+          "id": "out-6",
+          "maxclass": "newobj",
+          "text": "out 6",
+          "patching_rect": [
+            720,
+            660,
+            80,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      }
+    ],
+    "lines": [
+      {
+        "patchline": {
+          "source": [
+            "in-1",
+            0
+          ],
+          "destination": [
+            "code",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-2",
+            0
+          ],
+          "destination": [
+            "code",
+            1
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-3",
+            0
+          ],
+          "destination": [
+            "code",
+            2
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-4",
+            0
+          ],
+          "destination": [
+            "code",
+            3
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-5",
+            0
+          ],
+          "destination": [
+            "code",
+            4
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-6",
+            0
+          ],
+          "destination": [
+            "code",
+            5
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-7",
+            0
+          ],
+          "destination": [
+            "code",
+            6
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-8",
+            0
+          ],
+          "destination": [
+            "code",
+            7
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-9",
+            0
+          ],
+          "destination": [
+            "code",
+            8
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-10",
+            0
+          ],
+          "destination": [
+            "code",
+            9
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-11",
+            0
+          ],
+          "destination": [
+            "code",
+            10
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-12",
+            0
+          ],
+          "destination": [
+            "code",
+            11
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "code",
+            0
+          ],
+          "destination": [
+            "out-1",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "code",
+            1
+          ],
+          "destination": [
+            "out-2",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "code",
+            2
+          ],
+          "destination": [
+            "out-3",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "code",
+            3
+          ],
+          "destination": [
+            "out-4",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "code",
+            4
+          ],
+          "destination": [
+            "out-5",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "code",
+            5
+          ],
+          "destination": [
+            "out-6",
+            0
+          ]
+        }
+      }
+    ]
+  }
+}

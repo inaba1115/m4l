@@ -1,0 +1,35 @@
+// Control-only repeat interval. in1..4 are the effective first-echo times
+// (milliseconds, including FFT latency) for 1024/2048/4096/8192. in5 selects
+// the engine. Use the same crossfade as the audio mixer during size changes.
+// This must remain separate from the audio mixer: a mixer timing outlet
+// driving its own tapout~ would create an instantaneous MSP signal cycle.
+History initialized(0);
+History w0(0);
+History w1(1);
+History w2(0);
+History w3(0);
+
+rate = max(1, samplerate);
+smoothing = 1 - exp(-1 / (0.020 * rate));
+selected = clamp(floor(in5 + 0.5), 0, 3);
+a0 = w0 + smoothing * ((selected == 0) - w0);
+a1 = w1 + smoothing * ((selected == 1) - w1);
+a2 = w2 + smoothing * ((selected == 2) - w2);
+a3 = w3 + smoothing * ((selected == 3) - w3);
+if (initialized == 0) {
+    a0 = selected == 0;
+    a1 = selected == 1;
+    a2 = selected == 2;
+    a3 = selected == 3;
+}
+
+// Each input already enforces the selected FFT/vector/reverse minimum.
+// A convex blend preserves that causal margin without adding another
+// smoothing lag to ordinary TIME automation. ACTUAL uses this same output.
+out1 = a0 * in1 + a1 * in2 + a2 * in3 + a3 * in4;
+
+w0 = a0;
+w1 = a1;
+w2 = a2;
+w3 = a3;
+initialized = 1;

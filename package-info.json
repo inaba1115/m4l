@@ -1,0 +1,14 @@
+{
+  "name": "m4l",
+  "displayname": "m4l",
+  "version": "1.0.0",
+  "author": "inaba1115",
+  "description": "Eleven Max for Live devices for shaping sound, transforming MIDI, and exploring pitch.",
+  "tags": [
+    "Max for Live",
+    "audio",
+    "MIDI",
+    "DSP"
+  ],
+  "website": "https://github.com/inaba1115/m4l"
+}

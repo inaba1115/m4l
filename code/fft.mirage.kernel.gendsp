@@ -1,0 +1,190 @@
+{
+  "patcher": {
+    "fileversion": 1,
+    "appversion": {
+      "major": 9,
+      "minor": 0,
+      "revision": 0,
+      "architecture": "x64",
+      "modernui": 1
+    },
+    "classnamespace": "dsp.gen",
+    "rect": [
+      0,
+      0,
+      1100,
+      810
+    ],
+    "openinpresentation": 0,
+    "default_fontsize": 12,
+    "default_fontname": "Arial",
+    "description": "FFT Mirage spectral remapping kernel; full-spectrum pfft~, overlap 4",
+    "boxes": [
+      {
+        "box": {
+          "id": "in-1",
+          "maxclass": "newobj",
+          "text": "in 1 @comment \"FFT real\"",
+          "patching_rect": [
+            40,
+            30,
+            195,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1,
+          "outlettype": [
+            ""
+          ]
+        }
+      },
+      {
+        "box": {
+          "id": "in-2",
+          "maxclass": "newobj",
+          "text": "in 2 @comment \"FFT imaginary\"",
+          "patching_rect": [
+            250,
+            30,
+            195,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1,
+          "outlettype": [
+            ""
+          ]
+        }
+      },
+      {
+        "box": {
+          "id": "in-3",
+          "maxclass": "newobj",
+          "text": "in 3 @comment \"Full-spectrum bin index\"",
+          "patching_rect": [
+            460,
+            30,
+            195,
+            22
+          ],
+          "numinlets": 0,
+          "numoutlets": 1,
+          "outlettype": [
+            ""
+          ]
+        }
+      },
+      {
+        "box": {
+          "id": "kernel",
+          "maxclass": "codebox",
+          "patching_rect": [
+            40,
+            100,
+            1000,
+            580
+          ],
+          "numinlets": 3,
+          "numoutlets": 2,
+          "outlettype": [
+            "signal",
+            "signal"
+          ],
+          "code": "// FFT Mirage: one channel inside full-spectrum pfft~, overlap 4.\n// in1/in2: FFT real/imaginary; in3: bin index 0 .. fftsize-1.\n// The complete previous analysis frame is remapped, adding ONE hop.\n// Combined with pfft~'s L-H delay, the engine's total latency is L.\nParam fftsize(2048, min=1024, max=8192);\nParam divisions(4, min=1, max=64);\n// Developer diagnostic only; deliberately absent from the device UI.\nParam identity(0, min=0, max=1);\n\nData spectrum(4097, 4);\nData input_frequency(4097, 2);\nData previous_input_phase(4097);\nData base_energy(4097);\nData base_frequency(4097);\nData base_seed_real(4097);\nData base_seed_imag(4097);\nData base_phase(4097);\nData base_stamp(4097);\nData output_real(4097);\nData output_imag(4097);\n\nHistory frame_number(0);\nHistory write_bank(0);\nHistory held_divisions(4);\nHistory held_size(2048);\nHistory held_identity(0);\n\ntwo_pi_value = 6.283185307179586;\nhalf_pi_value = 1.570796326794897;\npival = 3.141592653589793;\nbin = floor(in3 + 0.5);\ncurrent_frame = frame_number;\ncurrent_bank = write_bank;\ncurrent_n = held_divisions;\ncurrent_size = held_size;\ncurrent_identity = held_identity;\n\nif (bin == 0) {\n    current_frame = frame_number + 1;\n    current_bank = 1 - write_bank;\n    // The host supplies powers of two. Quantizing also protects direct edits.\n    current_n = pow(2, floor(log2(clamp(divisions, 1, 64)) + 0.5));\n    current_size = pow(2, floor(log2(clamp(fftsize, 1024, 8192)) + 0.5));\n    current_identity = identity >= 0.5;\n    half_size = current_size * 0.5;\n    band_bins = half_size / current_n;\n    read_bank = 1 - current_bank;\n\n    // Gen reset resets History, but this kernel deliberately makes no\n    // assumption that Data storage has also been cleared. Frame 1 only\n    // collects fresh input; no old bank may enter synthesis after a reset.\n    if ((current_frame > 1) && (current_n >= 2) && (current_identity == 0)) {\n        // Reset only the compressed band; no stale energy survives silence,\n        // an N change, or reuse of a bank by the next frame.\n        for (q = 0; q <= band_bins; q += 1) {\n            poke(base_energy, 0, q);\n            poke(base_frequency, 0, q);\n            poke(base_seed_real, 0, q);\n            poke(base_seed_imag, 0, q);\n        }\n\n        for (source_bin = 0; source_bin <= half_size; source_bin += 1) {\n            source_real = peek(spectrum, source_bin, read_bank * 2);\n            source_imag = peek(spectrum, source_bin, read_bank * 2 + 1);\n            source_power = source_real * source_real + source_imag * source_imag;\n            // DC/Nyquist lack a separate conjugate partner. Halve their\n            // complex amplitude before the mirrored-image sum below.\n            source_power = ((source_bin == 0) || (source_bin == half_size)) ? source_power * 0.25 : source_power;\n            source_frequency = peek(input_frequency, source_bin, read_bank);\n            compressed_frequency = clamp(source_frequency / current_n, 0, band_bins);\n            lower_bin = floor(compressed_frequency);\n            upper_bin = min(lower_bin + 1, band_bins);\n            fraction = compressed_frequency - lower_bin;\n            // Hann spectra alternate sign between adjacent bins. Refer the\n            // onset phase to the WINDOW CENTRE before pooling nearby bins.\n            source_phase = atan2(source_imag, source_real) + pival * source_bin;\n            seed_real = cos(source_phase);\n            seed_imag = sin(source_phase);\n\n            for (side = 0; side < 2; side += 1) {\n                target_bin = side == 0 ? lower_bin : upper_bin;\n                weight = side == 0 ? 1 - fraction : fraction;\n                contribution = source_power * weight;\n                poke(base_energy, peek(base_energy, target_bin) + contribution, target_bin);\n                poke(base_frequency, peek(base_frequency, target_bin) + contribution * compressed_frequency, target_bin);\n                poke(base_seed_real, peek(base_seed_real, target_bin) + contribution * seed_real, target_bin);\n                poke(base_seed_imag, peek(base_seed_imag, target_bin) + contribution * seed_imag, target_bin);\n            }\n        }\n\n        for (q = 0; q <= band_bins; q += 1) {\n            energy = peek(base_energy, q);\n            if (energy > 0.000000000000000001) {\n                frequency = peek(base_frequency, q) / energy;\n                continuous = (current_frame > 2)\n                    && (peek(base_stamp, q) == current_frame - 1)\n                    && (current_n == held_divisions)\n                    && (current_size == held_size)\n                    && (held_identity == 0);\n                seed = atan2(peek(base_seed_imag, q), peek(base_seed_real, q));\n                phase = continuous ? peek(base_phase, q) + half_pi_value * frequency : seed;\n                phase = phase - two_pi_value * floor((phase + pival) / two_pi_value);\n                poke(base_phase, phase, q);\n                poke(base_stamp, current_frame, q);\n            } else {\n                // Inactive bins must invalidate stale stamps too: a later\n                // activation must not match a frame number from before reset.\n                poke(base_stamp, 0, q);\n            }\n        }\n    }\n}\n\nhalf_size = current_size * 0.5;\nread_bank = 1 - current_bank;\nresult_real = 0;\nresult_imag = 0;\n\nif ((bin >= 0) && (bin <= half_size)) {\n    // Collect the current frame in a different bank from the completed one.\n    // A single bank would corrupt reverse reads halfway through the frame.\n    input_phase = atan2(in2, in1);\n    previous_phase = peek(previous_input_phase, bin);\n    expected_advance = half_pi_value * bin;\n    deviation = input_phase - previous_phase - expected_advance;\n    deviation = deviation - two_pi_value * floor((deviation + pival) / two_pi_value);\n    measured_frequency = current_frame > 1 ? clamp(bin + deviation / half_pi_value, 0, half_size) : bin;\n    measured_frequency = bin == 0 ? 0 : (bin == half_size ? half_size : measured_frequency);\n    poke(previous_input_phase, input_phase, bin);\n    poke(input_frequency, measured_frequency, bin, current_bank);\n    poke(spectrum, in1, bin, current_bank * 2);\n    poke(spectrum, in2, bin, current_bank * 2 + 1);\n\n    if (current_frame == 1) {\n        result_real = 0;\n        result_imag = 0;\n    } else if (current_identity > 0) {\n        result_real = peek(spectrum, bin, read_bank * 2);\n        result_imag = peek(spectrum, bin, read_bank * 2 + 1);\n    } else if (current_n == 1) {\n        // Exact whole-spectrum inversion: Y[k] = conjugate(X[L/2-k]).\n        // Equivalent to x[n] * (-1)^n, including frame-to-frame phase.\n        source_bin = half_size - bin;\n        result_real = peek(spectrum, source_bin, read_bank * 2);\n        result_imag = -peek(spectrum, source_bin, read_bank * 2 + 1);\n    } else {\n        band_bins = half_size / current_n;\n        segment = min(floor(bin / band_bins), current_n - 1);\n        local_bin = bin - segment * band_bins;\n        reversed = segment - 2 * floor(segment * 0.5);\n        base_bin = reversed > 0 ? band_bins - local_bin : local_bin;\n        // Band carriers need no extra per-frame phase: for the supported\n        // L >= 1024 and N <= 64, band_bins >= 8 is a multiple of 4.\n        // Carrier hop phase (2*pi/4)*band_bins is therefore a whole cycle.\n        direction = reversed > 0 ? -1 : 1;\n        magnitude = sqrt(max(peek(base_energy, base_bin), 0) / current_n);\n        phase = direction * peek(base_phase, base_bin) - pival * bin;\n        result_real = magnitude * cos(phase);\n        result_imag = magnitude * sin(phase);\n        // At a fold the forward and reverse images share a bin. Sum their\n        // conjugate contributions rather than discarding one image.\n        boundary = bin - band_bins * floor(bin / band_bins);\n        if (boundary == 0) {\n            result_real = 2 * result_real;\n            result_imag = 0;\n        }\n    }\n    // Real signals require real DC/Nyquist and conjugate negative bins.\n    result_imag = ((bin == 0) || (bin == half_size)) ? 0 : result_imag;\n    poke(output_real, result_real, bin);\n    poke(output_imag, result_imag, bin);\n} else if ((bin > half_size) && (bin < current_size)) {\n    result_real = peek(output_real, current_size - bin);\n    result_imag = -peek(output_imag, current_size - bin);\n}\n\nout1 = result_real;\nout2 = result_imag;\nframe_number = current_frame;\nwrite_bank = current_bank;\nheld_divisions = current_n;\nheld_size = current_size;\nheld_identity = current_identity;\n"
+        }
+      },
+      {
+        "box": {
+          "id": "out-1",
+          "maxclass": "newobj",
+          "text": "out 1 @comment \"Remapped real\"",
+          "patching_rect": [
+            40,
+            730,
+            280,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      },
+      {
+        "box": {
+          "id": "out-2",
+          "maxclass": "newobj",
+          "text": "out 2 @comment \"Remapped imaginary\"",
+          "patching_rect": [
+            340,
+            730,
+            280,
+            22
+          ],
+          "numinlets": 1,
+          "numoutlets": 0
+        }
+      }
+    ],
+    "lines": [
+      {
+        "patchline": {
+          "source": [
+            "in-1",
+            0
+          ],
+          "destination": [
+            "kernel",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-2",
+            0
+          ],
+          "destination": [
+            "kernel",
+            1
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "in-3",
+            0
+          ],
+          "destination": [
+            "kernel",
+            2
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "kernel",
+            0
+          ],
+          "destination": [
+            "out-1",
+            0
+          ]
+        }
+      },
+      {
+        "patchline": {
+          "source": [
+            "kernel",
+            1
+          ],
+          "destination": [
+            "out-2",
+            0
+          ]
+        }
+      }
+    ]
+  }
+}

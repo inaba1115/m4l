@@ -1,0 +1,10 @@
+{
+  "name": "inaba-m4l-development",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build-fft-mirage.mjs && node scripts/build-fft-mirage-delay.mjs && node scripts/build-exp-dist-trigger.mjs && node scripts/build-n-circles.mjs && node scripts/build-midi-router.mjs && node scripts/build-fingerboard.mjs && node scripts/build-note-memory.mjs && node scripts/build-scatter-brain.mjs && node scripts/build-devices.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
+    "test": "node scripts/build-fft-mirage.mjs --check && node scripts/build-fft-mirage-delay.mjs --check && node scripts/build-exp-dist-trigger.mjs --check && node scripts/build-n-circles.mjs --check && node scripts/build-midi-router.mjs --check && node scripts/build-fingerboard.mjs --check && node scripts/build-note-memory.mjs --check && node scripts/build-scatter-brain.mjs --check && node scripts/build-devices.mjs --check && node scripts/validate-max-files.mjs && node --test tests/automated/*.test.mjs"
+  }
+}
